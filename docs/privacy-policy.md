@@ -1,6 +1,6 @@
 # StoneHead AI — Privacy Policy
 
-**Last updated:** October 11, 2026
+**Last updated:** November 30, 2026
 
 StoneHead AI is built and operated by one person. This policy is written plainly, because you deserve to actually understand what happens to what you type. If anything here is unclear, ask me.
 
@@ -64,7 +64,7 @@ You can take a rating back at any time by tapping the same thumb again, which de
 ### Photos (Talk the Plant only)
 
 On Talk the Plant you can send a photo of your plant. Here's everything that happens to it:
-- It goes through OpenRouter to **Anthropic's Claude**, which looks at it and writes a short text description of what's on the plant. StoneHead answers from that description. The model that writes StoneHead's replies can't see images, which is why a second AI is involved.
+- It goes through OpenRouter to **OpenAI's GPT**, which looks at it and writes a short text description of what's on the plant. If GPT is unavailable, Anthropic's Claude does it instead. StoneHead answers from that description, so the photo itself only goes to the AI that reads it.
 - **The photo itself is never saved.** It's on my server for the few seconds it takes to send, and it's never written to the database, to storage, or to logs.
 - What I do save: that text description, which conversation it belongs to, and which AI wrote it. It's deleted when you delete the thread or your account.
 - Before a photo leaves your phone, the app redraws it, which strips the hidden data phones attach to pictures, including GPS location. The server strips it again in case anything slipped through.
@@ -175,11 +175,11 @@ I could have written this section to sound stronger. I'd rather you know exactly
 
 ## Who else sees your messages
 
-**The AI providers.** To generate a reply, your message is sent over the internet to third-party AI services. Right now that means requests are routed through [OpenRouter](https://openrouter.ai/privacy), which passes them to the model that generates the reply — currently DeepSeek, with [Anthropic](https://www.anthropic.com/legal/privacy)'s Claude as a backup when the primary is unavailable.
+**The AI providers.** To generate a reply, your message is sent over the internet to third-party AI services. Right now that means requests are routed through [OpenRouter](https://openrouter.ai/privacy), which passes them to the model that generates the reply: currently [Anthropic](https://www.anthropic.com/legal/privacy)'s Claude, with [OpenAI](https://openai.com/policies/privacy-policy)'s GPT as a backup when Claude is unavailable. OpenRouter is set to send StoneHead's requests only to Anthropic and OpenAI themselves, not to other companies that host their models.
 
 Your message text is transmitted to them, along with recent context from the conversation and any memory StoneHead has of you. Their handling of that data is governed by their own privacy policies, not mine. I don't control it. If that doesn't sit right with you, this might not be the right app for you yet — and I'd rather tell you that plainly than bury it.
 
-**Photos are the one place a different AI is used.** The model that writes replies can't see images, so photos go to Anthropic's Claude, through OpenRouter, to be described. Claude doesn't write your replies; it only reports what's in the picture. See [Photos](#photos-talk-the-plant-only).
+**Photos are read by a different AI.** Photos go to OpenAI's GPT, through OpenRouter, to be described, with Claude as the backup. The AI that reads a photo only reports what's in the picture; the reply comes from the description. See [Photos](#photos-talk-the-plant-only).
 
 **The database provider.** Your data is stored in a Supabase database (Postgres) and the app is hosted on Netlify. They store the data; they don't use it.
 
@@ -265,6 +265,8 @@ If you find a security problem, please tell me. I'll fix it and I'll credit you.
 ## Changes
 
 If I change this policy in a way that matters, I'll say so in the app and in the Discord — not quietly. When a change means something I previously told you was wrong, I'll say that too, rather than editing it out.
+
+**November 30, 2026.** StoneHead's replies no longer go to DeepSeek. Replies now come from Anthropic's Claude, with OpenAI's GPT as a backup, and photos are read by OpenAI's GPT, with Claude as a backup. Requests still go through OpenRouter, which is now set to send them only to Anthropic and OpenAI. This follows the GMI Cloud incident: one of the companies that ran DeepSeek for StoneHead had request data accessed by an attacker, and everyone who chatted between October 18 and November 18 was emailed about it. OpenAI is a new company receiving your messages, so you're being asked to accept the policy again.
 
 **October 11, 2026.** Added Discord linking and the [Weekly Moai Drop](#the-weekly-moai-drop), and [active days](#what-i-collect) (the dates you used StoneHead, nothing else). This corrects two things the policy said before: that bot activity is never connected to a StoneHead account, and that the bot never gets your Discord username. Both are still true for /strain. They're no longer true if you link your Discord or enter the Moai Drop. That's new stored data, so you're being asked to accept the policy again. The Terms of Service changed on the same date to add the Moai Drop rules.
 
