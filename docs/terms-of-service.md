@@ -1,6 +1,6 @@
 # StoneHead AI — Terms of Service
 
-**Last updated:** October 11, 2026
+**Last updated:** November 30, 2026
 
 Plain language, because you should be able to read this.
 
@@ -180,6 +180,8 @@ If any part of these terms turns out to be unenforceable, the rest still stands.
 ## Changes to these terms
 
 If I change these terms meaningfully, I'll say so in the app and in the Discord.
+
+**November 30, 2026.** No change to these terms. The privacy policy changed on this date: StoneHead's replies moved off DeepSeek to Anthropic's Claude, with OpenAI's GPT as a backup and reading photos. You're asked to accept both again because they're accepted together.
 
 **October 11, 2026.** Added the Weekly Moai Drop (the **Money** section).
 
