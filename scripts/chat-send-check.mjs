@@ -15,6 +15,9 @@
 //      the current thread's own summary stays out, a safety turn gets only
 //      the continuity one, the filter runs on read, and every injected
 //      summary is logged to memory_retrievals against the saved user message.
+//   6. The plant tab's strain lookup, end to end: everyday messages get no
+//      strain card, a strain question gets the right first card in the lookup
+//      framing, and a grow question gets neither a card nor a false miss.
 //   7. The facts block (v2.5 Phase B): current facts reach the prompt, pinned
 //      and explicit first, at most 15, filtered on read, never on a safety
 //      turn, and each one is logged with its fact_id.
@@ -159,11 +162,12 @@ globalThis.fetch = async (url, init = {}) => {
   }), { status: 200, headers: { "Content-Type": "application/json" } });
 };
 
-async function send(message, { clientCard = true } = {}) {
+async function send(message, { clientCard = true, tab = "vibe" } = {}) {
+  db.threads.find((t) => t.id === THREAD).tab = tab;
   const res = await handler({
     httpMethod: "POST",
     headers: { authorization: "Bearer me-token" },
-    body: JSON.stringify({ message, thread_id: THREAD, tab: "vibe", supports_safety_card: clientCard }),
+    body: JSON.stringify({ message, thread_id: THREAD, tab, supports_safety_card: clientCard }),
   });
   return { status: res.statusCode, body: JSON.parse(res.body) };
 }
@@ -398,6 +402,53 @@ await check("prompt: StoneHead never claims to have no memory", () => {
   assert.ok(flat.includes("Only say you don't remember when it really isn't there"));
   assert.ok(flat.includes("I don't think you've told me that one"));
   assert.ok(flat.includes("Only put words in their mouth that are actually in your notes or this chat"));
+});
+
+// ── 6. Strain lookup, end to end (Dec 6, testitall) ─────────────────
+// Through chat-send's own plant-tab lookup path: what reaches the model.
+const lastUser = (call) => [...call.messages].reverse().find((m) => m.role === "user").content;
+for (const msg of [
+  "hey, just got back from work. long day on the forklift",
+  "i've got a carbon filter but i think it's undersized",
+  "humidity has been sitting around 60% during lights on",
+  "i'm naming the mother plant Grandma Stone",
+  "random question, do you think trimming wet or dry is better?",
+  "my grandma used to make cookies",
+]) {
+  await check(`strain pipeline: "${msg}" reaches the model with no strain card`, async () => {
+    const { status } = await send(msg, { tab: "plant" });
+    assert.equal(status, 200);
+    const u = lastUser(modelCalls[0]);
+    assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("[STRAIN CONTEXT") && !u.includes("POSSIBLE MATCH"),
+      `a strain card was injected: ${u.slice(msg.length, msg.length + 160)}`);
+  });
+}
+for (const [msg, want] of [
+  ["have you tried Fruity Loops", "Fruit Loops (hybrid)"],
+  ["is Grandmas Batch good", "Grandmas Batch (hybrid)"],
+  ["have you tried blue dream", "Blue Dream (hybrid)"],
+  ["have you heard of skittles", "Zkittlez (indica)"],
+]) {
+  await check(`strain pipeline: "${msg}" reaches the model with the ${want} card`, async () => {
+    const { status } = await send(msg, { tab: "plant" });
+    assert.equal(status, 200);
+    const u = lastUser(modelCalls[0]);
+    assert.ok(u.includes("[STRAIN LOOKUP RESULTS") && u.includes("NOT necessarily mention"), "no lookup block, or the old framing");
+    const firstCard = u.split("\n").find((l) => / \((indica|sativa|hybrid)\)$/.test(l));
+    assert.equal(firstCard, want, `first card: ${firstCard}`);
+    assert.ok(!u.includes("Community rating"), "the rating went in without being asked");
+    assert.ok(!u.includes("STRAIN LOOKUP: MISS"), "a hit was marked as a miss");
+  });
+}
+// "growing blue dream" matches Blue-Dream in the matcher (strain-match-check
+// G22), but on the plant tab a grow question routes to CULTIVATION, which
+// injects no strain card (classifyTopic, step 3). Pinned here so a change to
+// that routing is a decision, not an accident.
+await check("strain pipeline: \"growing blue dream\" routes to the grow path, with no card and no false miss", async () => {
+  const { status } = await send("growing blue dream", { tab: "plant" });
+  assert.equal(status, 200);
+  const u = lastUser(modelCalls[0]);
+  assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("STRAIN LOOKUP: MISS"), u.slice(0, 200));
 });
 
 // ── 7. The facts block (v2.5 Phase B) ───────────────────────────────
