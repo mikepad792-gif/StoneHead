@@ -10,10 +10,15 @@
 //   3. Pinned memories reach the chat prompt on an ordinary turn, ahead of
 //      the recent summaries, and stay out of a safety turn.
 //   4. An unpinned or filter-tripping pin never reaches the prompt.
-//   5. The plant tab's strain lookup, end to end: everyday messages get no
+//   5. Relevance retrieval (v2.5 Phase A): match_memories picks reach the
+//      prompt with the most recent other-thread summary, nothing is padded,
+//      the current thread's own summary stays out, a safety turn gets only
+//      the continuity one, the filter runs on read, and every injected
+//      summary is logged to memory_retrievals against the saved user message.
+//   6. The plant tab's strain lookup, end to end: everyday messages get no
 //      strain card, a strain question gets the right first card in the lookup
 //      framing, and a grow question gets neither a card nor a false miss.
-//   6. Suggestion chip counts (migration 031): shown, picked and replied each
+//   7. Suggestion chip counts (migration 031): shown, picked and replied each
 //      count once per thread, a typed message is never picked, text that
 //      isn't in src/chipPool.js is ignored, the prompt and reply don't change,
 //      and the chat keeps working before 031 is applied.
@@ -35,7 +40,8 @@ const { supabase, supabaseAdmin } = await import("../lib/supabase.js");
 const { handler } = await import("../api/chat-send.js");
 const { CRISIS_REPLY } = await import("../lib/crisisDetect.js");
 const { SUBSTANCE_REPLY_S1 } = await import("../lib/substanceDetect.js");
-const { formatSessionMemoryBlock } = await import("../lib/sessionMemory.js");
+const { formatSessionMemoryBlock, selectSessionMemories } = await import("../lib/sessionMemory.js");
+const { CHARACTER_CORE } = await import("../prompts/character.js");
 
 const ME = "user-me";
 const THREAD = "thread-mine";
@@ -56,8 +62,8 @@ function seed() {
     threads: [{ id: THREAD, user_id: ME, tab: "vibe", title: "New chat", started_chip: null, chip_replied: false }],
     messages: [],
     session_memories: [
-      { user_id: ME, summary: RECENT_TEXT, frame_tag: "routine", tab: "vibe", created_at: "2026-10-20T00:00:00Z" },
-      { user_id: ME, summary: PIN_TEXT, frame_tag: "routine", tab: "plant", created_at: "2026-10-19T00:00:00Z" },
+      { id: "sm-recent", thread_id: "thread-recent", user_id: ME, summary: RECENT_TEXT, frame_tag: "routine", tab: "vibe", created_at: "2026-10-20T00:00:00Z" },
+      { id: "sm-pin", thread_id: "thread-pin", user_id: ME, summary: PIN_TEXT, frame_tag: "routine", tab: "plant", created_at: "2026-10-19T00:00:00Z" },
     ],
     core_memories: [
       { user_id: ME, text: PIN_TEXT, pinned: true, status: "active", created_at: "2026-10-21T00:00:00Z" },
@@ -117,9 +123,15 @@ function query(table) {
   return b;
 }
 supabaseAdmin.from = (t) => query(t);
+// match_memories returns whatever the current check puts in rpcMatches.
+let rpcMatches = [];
 let rpcCalls = [];
 supabaseAdmin.rpc = async (fn, args) => {
   rpcCalls.push({ fn, args });
+  if (fn === "match_memories") {
+    if (rpcMatches === "error") return { data: null, error: { message: "function match_memories does not exist" } };
+    return { data: rpcMatches, error: null };
+  }
   if (fn === "bump_chip") return bumpChip(args);
   return { data: null, error: null };
 };
@@ -179,7 +191,7 @@ let passed = 0;
 const failures = [];
 const quiet = ["log", "warn", "error"].map((k) => [k, console[k]]);
 async function check(name, fn) {
-  seed(); modelCalls = []; mode = "ok"; rpcCalls = [];
+  seed(); modelCalls = []; mode = "ok"; rpcMatches = []; rpcCalls = [];
   quiet.forEach(([k]) => { console[k] = () => {}; });
   try { await fn(); passed++; }
   catch (e) { failures.push(`  FAIL ${name}\n       ${String(e.message).split("\n")[0]}`); }
@@ -310,7 +322,99 @@ await check("format: safety mode drops pins", () => {
   assert.equal(formatSessionMemoryBlock([], { safetyMode: true, pinned: [{ text: PIN_TEXT }] }), "");
 });
 
-// ── 5. Strain lookup, end to end (Dec 6, testitall) ─────────────────
+// ── 5. Relevance retrieval (v2.5 Phase A) ───────────────────────────
+const OLD_TEXT = "Topic: their dog Rocket tipped the seedling tray and chewed two Gelato seedlings.";
+const oldMatch = { id: "sm-old", thread_id: "thread-old", summary: OLD_TEXT, frame_tag: "routine", tab: "plant",
+  created_at: "2026-08-01T00:00:00Z", matched_words: ["rocket"], text_score: 3.1, recency: 0.1, score: 0.8 };
+
+await check("retrieval: an old matching summary reaches the prompt, with the most recent one", async () => {
+  rpcMatches = [oldMatch];
+  const { status } = await send("rocket got into the seedlings again lol");
+  assert.equal(status, 200);
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(sp.includes(OLD_TEXT), "the matched old summary is missing");
+  assert.ok(sp.includes(RECENT_TEXT), "the continuity summary is missing");
+  const call = rpcCalls.find((c) => c.fn === "match_memories");
+  assert.equal(call.args.p_user, ME);
+  assert.equal(call.args.p_thread, THREAD);
+});
+
+await check("retrieval: every injected summary is logged against the saved user message", async () => {
+  rpcMatches = [oldMatch];
+  await send("rocket got into the seedlings again lol");
+  const userMsg = db.messages.find((m) => m.role === "user");
+  const log = db.memory_retrievals || [];
+  assert.deepEqual(log.map((r) => r.summary_id), ["sm-old", "sm-recent"]);
+  assert.ok(log.every((r) => r.turn_msg_id === userMsg.id && r.thread_id === THREAD && r.user_id === ME), "log rows point at the wrong turn");
+  assert.deepEqual(log.map((r) => r.rank), [1, 2]);
+  assert.equal(log[0].score, 0.8);
+  assert.equal(log[1].score, null);
+});
+
+await check("retrieval: no strong match injects only the most recent summary", async () => {
+  rpcMatches = [];
+  await send("lol ok");
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(sp.includes(RECENT_TEXT));
+  assert.equal((db.memory_retrievals || []).length, 1, "padded with something");
+});
+
+await check("retrieval: the current thread's own summary is not the continuity one", async () => {
+  db.session_memories.unshift({ id: "sm-here", thread_id: THREAD, user_id: ME, summary: "Summary of this very thread.",
+    frame_tag: "routine", tab: "vibe", created_at: "2026-10-25T00:00:00Z" });
+  await send("lol ok");
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(!sp.includes("Summary of this very thread."));
+  assert.ok(sp.includes(RECENT_TEXT));
+});
+
+await check("retrieval: match_memories failing (026 not applied) falls back to the most recent one", async () => {
+  rpcMatches = "error";
+  const { status } = await send(ORDINARY_TEXT);
+  assert.equal(status, 200);
+  assert.ok(systemPrompt(modelCalls[0]).includes(RECENT_TEXT));
+});
+
+await check("retrieval: a crisis turn gets the continuity summary only, never a match", async () => {
+  rpcMatches = [oldMatch];
+  await send(CRISIS_TEXT);
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(sp.includes("context only"));
+  assert.ok(sp.includes(RECENT_TEXT));
+  assert.ok(!sp.includes(OLD_TEXT), "a relevance pick reached a crisis turn");
+});
+
+await check("retrieval: a matched summary that trips the exclusion filter is dropped on read", async () => {
+  rpcMatches = [{ ...oldMatch, summary: "User is 14 and their dog Rocket chewed the seedlings." }];
+  await send("rocket got into the seedlings again");
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(!sp.includes("User is 14"), "filtered summary reached the prompt");
+  assert.deepEqual((db.memory_retrievals || []).map((r) => r.summary_id), ["sm-recent"]);
+});
+
+await check("select: grounding frame keeps one match plus the continuity one", () => {
+  const matches = [1, 2, 3].map((i) => ({ ...oldMatch, id: `m${i}`, thread_id: `t${i}`, summary: `match ${i}` }));
+  const recent = [{ id: "r", thread_id: "tr", summary: "recent one" }];
+  assert.deepEqual(selectSessionMemories({ matches, recent, threadId: "x" }).map((m) => m.id), ["m1", "m2", "m3", "r"]);
+  assert.deepEqual(selectSessionMemories({ matches, recent, threadId: "x", frame: "grounding" }).map((m) => m.id), ["m1", "r"]);
+});
+
+await check("select: the continuity one is not added twice, by id or by thread", () => {
+  const recent = [{ id: "m1", thread_id: "t1", summary: "same row" }];
+  const matches = [{ id: "m1", thread_id: "t1", summary: "same row" }];
+  assert.deepEqual(selectSessionMemories({ matches, recent, threadId: "x" }).map((m) => m.id), ["m1"]);
+  const sameThread = [{ id: "r2", thread_id: "t1", summary: "older summary, same thread" }];
+  assert.deepEqual(selectSessionMemories({ matches, recent: sameThread, threadId: "x" }).map((m) => m.id), ["m1"]);
+});
+
+await check("prompt: StoneHead never claims to have no memory", () => {
+  const flat = CHARACTER_CORE.replace(/\s+/g, " ");
+  assert.ok(flat.includes("never say you don't have memory of past conversations"));
+  assert.ok(flat.includes("say you don't remember that one and ask"));
+  assert.ok(flat.includes("Only put words in their mouth that are actually in your notes or this chat"));
+});
+
+// ── 6. Strain lookup, end to end (Dec 6, testitall) ─────────────────
 // Through chat-send's own plant-tab lookup path: what reaches the model.
 const lastUser = (call) => [...call.messages].reverse().find((m) => m.role === "user").content;
 for (const msg of [
@@ -357,7 +461,7 @@ await check("strain pipeline: \"growing blue dream\" routes to the grow path, wi
   assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("STRAIN LOOKUP: MISS"), u.slice(0, 200));
 });
 
-// ── 6. Suggestion chip counts (migration 031) ───────────────────────
+// ── 7. Suggestion chip counts (migration 031) ───────────────────────
 // What the app sends: the empty screen's chips with a new thread's first
 // message, and from_chip when that message was a tapped chip.
 const { VIBE: VIBE_CHIPS, PLANT: PLANT_CHIPS } = await import("../src/chipPool.js");
